@@ -1,82 +1,136 @@
-import javax.sound.sampled.*;
-import java.io.File;
-import java.io.IOException;
+import be.tarsos.dsp.AudioDispatcher;
+import be.tarsos.dsp.AudioEvent;
+import be.tarsos.dsp.AudioProcessor;
+import be.tarsos.dsp.io.jvm.JVMAudioInputStream;
+import be.tarsos.dsp.resample.RateTransposer;
+import be.tarsos.dsp.effects.DelayEffect;
+import be.tarsos.dsp.filters.LowPassSP;
+import be.tarsos.dsp.filters.HighPass;
 
-/**
- * AudioPlayer.java - Handles all audio playback functionality
- *
- * This class uses javax.sound.sampled (standard Java library).
- * In V1, only .wav files are fully supported.
- * It provides two main methods: load() and play().
- * Pause uses stop() for simplicity (true pause/resume can be added in V2).
- */
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.DataLine;
+import javax.sound.sampled.SourceDataLine;
+import java.io.File;
 
 public class AudioPlayer {
-    private Clip clip;
     private File currentFile;
+    private AudioDispatcher dispatcher;
+    private Thread dispatcherThread;
+    private SourceDataLine lineOut;
+    private boolean isPlaying = false;
 
-    /**
-     * Loads an audio file and prepares it for playback
-     *
-     * @param file The audio file to load
-     */
     public void load(File file) {
-        try {
-            // Stop any currently playing audio
-            if (clip != null && clip.isRunning()) {
-                clip.stop();
-            }
-
-            // Close the old clip if it exists
-            if (clip != null) {
-                clip.close();
-            }
-
-            // Store the file reference
-            currentFile = file;
-
-            // Open the audio file
-            AudioInputStream audioStream = AudioSystem.getAudioInputStream(file);
-
-            // Create a new Clip object
-            clip = AudioSystem.getClip();
-
-            // Load the audio data into the clip
-            clip.open(audioStream);
-
-        } catch (UnsupportedAudioFileException e) {
-            System.err.println("Error: This audio format is not supported. Please use .wav files in V1.");
-            e.printStackTrace();
-        } catch (IOException e) {
-            System.err.println("Error: Could not read the audio file.");
-            e.printStackTrace();
-        } catch (LineUnavailableException e) {
-            System.err.println("Error: Audio line is not available.");
-            e.printStackTrace();
-        }
+        this.currentFile = file;
     }
 
-    /**
-     * Plays the currently loaded audio file from the beginning
-     */
-    public void play() {
-        if (clip != null) {
-            clip.setFramePosition(0); // Start from the beginning
-            clip.start();
-        } else {
-            System.out.println("No audio file loaded. Please load a file first.");
-        }
+    public boolean isFileLoaded() {
+        return currentFile != null;
     }
 
-    /**
-     * Pauses the currently playing audio
-     *
-     * Note: In V1, this is a simple stop() call.
-     * A true pause/resume that remembers position can be added in V2.
-     */
+    public String getFileName() {
+        return currentFile != null ? currentFile.getName() : "";
+    }
+
+    public void play(float speed, String effect, int strength) throws Exception {
+        pause();
+
+        if (currentFile == null) return;
+
+        AudioInputStream originalStream = AudioSystem.getAudioInputStream(currentFile);
+        float sampleRate = originalStream.getFormat().getSampleRate();
+
+        javax.sound.sampled.AudioFormat monoFormat = new javax.sound.sampled.AudioFormat(
+                sampleRate, 16, 1, true, false
+        );
+
+        AudioInputStream convertedStream = AudioSystem.getAudioInputStream(monoFormat, originalStream);
+        JVMAudioInputStream tarsosStream = new JVMAudioInputStream(convertedStream);
+
+        int bufferSize = 4096;
+        dispatcher = new AudioDispatcher(tarsosStream, bufferSize, 0);
+
+        if (speed != 1.0f) {
+            dispatcher.addAudioProcessor(new RateTransposer(speed));
+        }
+
+        float normalizedStrength = strength / 100.0f;
+        switch (effect.toLowerCase()) {
+            case "echo":
+                if (strength > 0) dispatcher.addAudioProcessor(new DelayEffect(0.5, normalizedStrength, sampleRate));
+                break;
+            case "reverb":
+                if (strength > 0) {
+                    dispatcher.addAudioProcessor(new DelayEffect(0.03, normalizedStrength * 0.7f, sampleRate));
+                    dispatcher.addAudioProcessor(new DelayEffect(0.06, normalizedStrength * 0.5f, sampleRate));
+                }
+                break;
+            case "filter":
+                if (strength > 0) {
+                    if (strength < 50) {
+                        dispatcher.addAudioProcessor(new LowPassSP(500 + (strength * 50), sampleRate));
+                    } else {
+                        dispatcher.addAudioProcessor(new HighPass(100 + ((strength - 50) * 100), sampleRate));
+                    }
+                }
+                break;
+            case "wash":
+                if (strength > 0) dispatcher.addAudioProcessor(new DelayEffect(0.005 + (normalizedStrength * 0.02), 0.6, sampleRate));
+                break;
+            case "roll":
+                if (strength > 0) {
+                    dispatcher.addAudioProcessor(new LowPassSP(150, sampleRate));
+                    dispatcher.addAudioProcessor(new DelayEffect(0.4, normalizedStrength * 0.8f, sampleRate));
+                }
+                break;
+            default:
+                break;
+        }
+
+        DataLine.Info info = new DataLine.Info(SourceDataLine.class, monoFormat);
+        lineOut = (SourceDataLine) AudioSystem.getLine(info);
+        lineOut.open(monoFormat, bufferSize);
+        lineOut.start();
+
+        dispatcher.addAudioProcessor(new AudioProcessor() {
+            @Override
+            public boolean process(AudioEvent audioEvent) {
+                byte[] audioBuffer = audioEvent.getByteBuffer();
+                if (lineOut != null && lineOut.isOpen()) {
+                    lineOut.write(audioBuffer, 0, audioBuffer.length);
+                }
+                return true;
+            }
+            @Override
+            public void processingFinished() {
+                cleanupLine();
+            }
+        });
+
+        isPlaying = true;
+        dispatcherThread = new Thread(dispatcher, "Audio Engine Thread");
+        dispatcherThread.start();
+    }
+
     public void pause() {
-        if (clip != null && clip.isRunning()) {
-            clip.stop();
+        if (isPlaying) {
+            isPlaying = false;
+            if (dispatcher != null) {
+                dispatcher.stop();
+            }
+            cleanupLine();
+            if (dispatcherThread != null && dispatcherThread.isAlive()) {
+                dispatcherThread.interrupt();
+                dispatcherThread = null;
+            }
+        }
+    }
+
+    private void cleanupLine() {
+        if (lineOut != null) {
+            if (lineOut.isActive()) lineOut.stop();
+            if (lineOut.isOpen()) lineOut.close();
+            lineOut = null;
         }
     }
 }

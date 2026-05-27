@@ -1,112 +1,101 @@
 import javax.swing.*;
+import javax.swing.event.ChangeEvent;
+import javax.swing.event.ChangeListener;
 import java.awt.*;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
-import java.io.File;
-
-/**
- * PlayerUI.java - The main GUI window for the audio player
- *
- * This class creates the window, buttons, and file chooser.
- * It uses composition: it creates and manages an AudioPlayer instance internally.
- * When the user clicks buttons, PlayerUI communicates with AudioPlayer.
- */
 
 public class PlayerUI extends JFrame {
-    private AudioPlayer audioPlayer;
-    private JButton openButton;
-    private JButton playButton;
-    private JButton pauseButton;
+    // Public fields so Main can access them directly without duplication
+    public JButton openButton;
+    public JButton playButton;
+    public JButton pauseButton;
+    public JSlider speedSlider;
+    public JSlider strengthSlider;
+    public JComboBox<String> effectComboBox;
+
+    private JLabel speedLabel;
+    private JLabel strengthLabel;
     private JLabel statusLabel;
 
     public PlayerUI() {
-        // Initialize the AudioPlayer (composition)
-        audioPlayer = new AudioPlayer();
-
-        // Set up the window
-        setTitle("Audio Player v1");
+        setTitle("Modular Audio Workspace");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(400, 150);
-        setLocationRelativeTo(null); // Center on screen
+        setSize(500, 350);
+        setLocationRelativeTo(null);
 
-        // Create the main panel
-        JPanel mainPanel = new JPanel();
-        mainPanel.setLayout(new BorderLayout(10, 10));
+        JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
         mainPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        // Create the button panel
-        JPanel buttonPanel = new JPanel();
-        buttonPanel.setLayout(new FlowLayout());
-
-        // Create the Open File button
+        // 1. Control Buttons
+        JPanel buttonPanel = new JPanel(new FlowLayout());
         openButton = new JButton("Open File");
-        openButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                openFile();
-            }
-        });
-        buttonPanel.add(openButton);
-
-        // Create the Play button
         playButton = new JButton("Play");
-        playButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                audioPlayer.play();
-                updateStatus("Playing...");
-            }
-        });
-        buttonPanel.add(playButton);
-
-        // Create the Pause button
         pauseButton = new JButton("Pause");
-        pauseButton.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                audioPlayer.pause();
-                updateStatus("Paused");
-            }
-        });
+        buttonPanel.add(openButton);
+        buttonPanel.add(playButton);
         buttonPanel.add(pauseButton);
 
-        // Create the status label
-        statusLabel = new JLabel("Ready");
+        // 2. Speed Slider Layout (FIXED: No 'JSlider' keyword here)
+        JPanel speedPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        speedLabel = new JLabel("Speed: 1.00x");
+        speedSlider = new JSlider(50, 200, 100);
+        speedSlider.setMajorTickSpacing(50);
+        speedSlider.setPaintTicks(true);
+        speedSlider.setPaintLabels(true);
+        speedSlider.setPreferredSize(new Dimension(300, 50));
+
+        speedSlider.addChangeListener(new ChangeListener() {
+            @Override
+            public void stateChanged(ChangeEvent e) {
+                float val = speedSlider.getValue() / 100.0f;
+                speedLabel.setText(String.format("Speed: %.2fx", val));
+            }
+        });
+        speedPanel.add(speedLabel);
+        speedPanel.add(speedSlider);
+
+        // 3. Selection Menu (FIXED: No 'JComboBox' keyword here)
+        JPanel effectPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        effectComboBox = new JComboBox<>(new String[]{"None", "Echo", "Reverb", "Filter", "Wash", "Roll"});
+        effectPanel.add(new JLabel("Effect:"));
+        effectPanel.add(effectComboBox);
+
+        // 4. Intensity Slider Layout (FIXED: No 'JSlider' keyword here)
+        JPanel strengthPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        strengthLabel = new JLabel("Strength: 0%");
+        strengthSlider = new JSlider(0, 100, 0);
+        strengthSlider.setMajorTickSpacing(20);
+        strengthSlider.setPaintTicks(true);
+        strengthSlider.setPaintLabels(true);
+        strengthSlider.setPreferredSize(new Dimension(300, 50));
+
+        strengthSlider.addChangeListener(new ChangeListener() {
+            @Override
+            public void stateChanged(ChangeEvent e) {
+                strengthLabel.setText("Strength: " + strengthSlider.getValue() + "%");
+            }
+        });
+        strengthPanel.add(strengthLabel);
+        strengthPanel.add(strengthSlider);
+
+        // 5. Assemble layouts cleanly into center panel
+        JPanel centerPanel = new JPanel();
+        centerPanel.setLayout(new BoxLayout(centerPanel, BoxLayout.Y_AXIS));
+        centerPanel.add(buttonPanel);
+        centerPanel.add(speedPanel);
+        centerPanel.add(effectPanel);
+        centerPanel.add(strengthPanel);
+
+        // 6. Set up bottom status indicator label
+        statusLabel = new JLabel("Status: System Ready");
         statusLabel.setHorizontalAlignment(JLabel.CENTER);
+        statusLabel.setFont(new Font("Arial", Font.BOLD, 12));
 
-        // Add panels to the main panel
-        mainPanel.add(buttonPanel, BorderLayout.CENTER);
+        mainPanel.add(centerPanel, BorderLayout.CENTER);
         mainPanel.add(statusLabel, BorderLayout.SOUTH);
-
-        // Add main panel to the frame
         add(mainPanel);
     }
 
-    /**
-     * Opens a file chooser dialog for selecting an audio file.
-     * Currently accepts any audio extension, but only .wav will work in V1.
-     */
-    private void openFile() {
-        JFileChooser fileChooser = new JFileChooser();
-        fileChooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
-
-        // Set file filter for audio files (V1 supports .wav, but accepts others for V2 compatibility)
-        fileChooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(
-                "Audio Files", "wav", "mp3", "m4a"));
-
-        int result = fileChooser.showOpenDialog(this);
-
-        if (result == JFileChooser.APPROVE_OPTION) {
-            File selectedFile = fileChooser.getSelectedFile();
-            audioPlayer.load(selectedFile);
-            updateStatus("Loaded: " + selectedFile.getName());
-        }
-    }
-
-    /**
-     * Updates the status label to show the current player state
-     */
-    private void updateStatus(String message) {
-        statusLabel.setText(message);
+    public void updateStatus(String msg) {
+        SwingUtilities.invokeLater(() -> statusLabel.setText(msg));
     }
 }
